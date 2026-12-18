@@ -105,7 +105,8 @@
     </details>
 
     <details open>
-      <summary><span class="n">3</span> Make it green</summary>
+      <summary><span class="n">3</span> Colour</summary>
+      <label class="row">Match scene <input type="range" id="matchAmt" min="0" max="100" value="0"><output></output></label>
       <label class="row">Green amount <input type="range" id="greenAmt" min="0" max="100" value="100"><output></output></label>
       <label class="row">Green colour <span><input type="color" id="greenCol" value="#a5903e"></span><output></output></label>
       <label class="row">Brightness <input type="range" id="bright" min="50" max="150" value="100"><output></output></label>
@@ -253,14 +254,18 @@
     const d = src.getContext('2d').getImageData(0, 0, w, h), p = d.data;
     const br = val('bright') / 100, ct = val('contrast') / 100, amt = val('greenAmt') / 100;
     const [gr, gg, gb] = hexRgb($('greenCol').value);
+    const m = val('matchAmt') / 100, cl = v => Math.max(0.4, Math.min(2.5, v));
+    const gain = (scene.skin && state.photoSkin && m > 0)
+      ? [0, 1, 2].map(i => 1 + (cl(scene.skin[i] / Math.max(1, state.photoSkin[i])) - 1) * m) : [1, 1, 1];
     for (let i = 0; i < p.length; i += 4) {
-      let r = p[i]*br, g = p[i+1]*br, b = p[i+2]*br;
+      let r = p[i]*br*gain[0], g = p[i+1]*br*gain[1], b = p[i+2]*br*gain[2];
       r = (r - 128)*ct + 128; g = (g - 128)*ct + 128; b = (b - 128)*ct + 128;
       const L = Math.max(0, Math.min(255, lum(r, g, b)));
       const [cr, cg, cb] = setLum(gr, gg, gb, L);  // green hue, photo's light and shade
-      p[i]   = L + (cr - L)*amt;
-      p[i+1] = L + (cg - L)*amt;
-      p[i+2] = L + (cb - L)*amt;
+      r = Math.max(0, Math.min(255, r)); g = Math.max(0, Math.min(255, g)); b = Math.max(0, Math.min(255, b));
+      p[i]   = r + (cr - r)*amt;
+      p[i+1] = g + (cg - g)*amt;
+      p[i+2] = b + (cb - b)*amt;
     }
     x.putImageData(d, 0, 0);
     state.processed = c;
@@ -414,6 +419,19 @@
   const avg = (...ps) => ({ x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length });
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+  // average colour in a circle (cheeks/nose area), ignoring very dark and very bright pixels
+  function meanIn(canvas, cx, cy, r) {
+    const x0 = Math.max(0, Math.round(cx - r)), y0 = Math.max(0, Math.round(cy - r));
+    const w = Math.min(canvas.width - x0, Math.round(2 * r)), h = Math.min(canvas.height - y0, Math.round(2 * r));
+    const d = canvas.getContext('2d').getImageData(x0, y0, w, h).data, t = [0, 0, 0]; let n = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if ((x0 + x - cx) ** 2 + (y0 + y - cy) ** 2 > r * r) continue;
+      const i = (y * w + x) * 4, L = lum(d[i], d[i+1], d[i+2]);
+      if (L < 35 || L > 240) continue;
+      t[0] += d[i]; t[1] += d[i+1]; t[2] += d[i+2]; n++;
+    }
+    return n ? t.map(v => v / n) : null;
+  }
   async function findFace() {
     const fl = await getFinder();
     const c = state.photo, r = fl.detect(c);
@@ -458,7 +476,9 @@
     try {
       const e = await findFace();
       if (!e) { status.textContent = 'Could not find a face. Try a clearer, front-on photo, or line it up by dragging.'; return; }
-      state.eyes = e; alignTo(e); snapGlasses(); render();
+      state.eyes = e;
+      state.photoSkin = meanIn(state.photo, (e.eA.x + e.eB.x) / 2, (e.eA.y + e.eB.y + 2 * e.m.y) / 4, dist(e.eA, e.eB) * 0.55);
+      processPhoto(); alignTo(e); snapGlasses(); render();
       status.textContent = 'Lined up! Fine-tune by dragging, or tweak the sliders. Then download.';
     } catch (err) {
       console.warn(err);
@@ -486,7 +506,7 @@
       if (i && o) o.textContent = i.id.match(/Rot/) ? i.value + '°' : i.value + (['feather'].includes(i.id) ? 'px' : '%');
     });
   }
-  const lookIds = ['greenAmt','greenCol','bright','contrast'];
+  const lookIds = ['greenAmt','greenCol','bright','contrast','matchAmt'];
   lookIds.forEach(id => $(id).addEventListener('input', () => { processPhoto(); syncOutputs(); render(); }));
   ['wrinkles','maskScale','maskW','feather','faceShow','glassesScale','glassesRot','name1','name2','ghost','glassesOn']
     .forEach(id => $(id).addEventListener('input', () => { syncOutputs(); render(); }));
@@ -578,7 +598,11 @@
   // To add a built-in scene: put a photo in scenes/ and add a line here.
   // The face in the photo is found automatically and becomes the hole.
   const PHOTO_SCENES = [
-    // { name: "🎅 Santa's lap", src: 'scenes/santa.jpg', green: 0 },
+    { name: "🎅 Santa's lap", src: 'scenes/santa.webp', green: 0 },
+    { name: '🧝 Elf workshop', src: 'scenes/elf.webp', green: 0 },
+    { name: '🐶 Reindeer dog', src: 'scenes/dog.webp', green: 0 },
+    { name: '💡 Plug in the lights', src: 'scenes/lights.webp', green: 0 },
+    { name: '🛷 Sleigh ride', src: 'scenes/sleigh.webp', green: 0 },
   ];
   let scene = { kind: 'template', name: 'Grinch Mugshot', bg: null };
   let grinchScene = null;
@@ -595,7 +619,30 @@
     const W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
     const bg = mk(W, H); bg.getContext('2d').drawImage(img, 0, 0, W, H);
     const fl = await getFinder();
-    const r = fl.detect(bg), L = r.faceLandmarks && r.faceLandmarks[0];
+    // Look at the whole picture, then at zoomed-in sections (small faces are missed otherwise).
+    const views = [[0, 0, 1, 1]];
+    for (const [w, h] of [[0.6, 0.45], [0.45, 0.33]])
+      for (let gy = 0; gy <= 1; gy += 0.5) for (let gx = 0; gx <= 1; gx += 0.5)
+        views.push([gx * (1 - w), gy * (1 - h), w, h]);
+    const found = [];
+    await fl.setOptions({ numFaces: 4 });
+    try {
+      for (const [vx, vy, vw, vh] of views) {
+        const sx = vx * W, sy = vy * H, sw = vw * W, sh = vh * H, z = Math.min(2.5, 1024 / Math.max(sw, sh));
+        const c = mk(Math.round(sw * z), Math.round(sh * z)); c.getContext('2d').drawImage(bg, sx, sy, sw, sh, 0, 0, c.width, c.height);
+        (fl.detect(c).faceLandmarks || []).forEach(F => found.push(F.map(q => ({ x: (sx + q.x * sw) / W, y: (sy + q.y * sh) / H }))));
+        if (found.length && vw === 1) break;          // whole-picture hit is good enough
+      }
+    } finally { await fl.setOptions({ numFaces: 1 }); }
+    // several faces (e.g. Santa): take the biggest one that looks straight at the camera
+    let L = null, best = -1;
+    found.forEach(F => {
+      const Q = i => ({ x: F[i].x * W, y: F[i].y * H });
+      const a = avg(Q(33), Q(133)), b = avg(Q(362), Q(263)), n = Q(1), d = dist(a, b);
+      const frontal = Math.max(0, 1 - Math.abs(dist(n, a) - dist(n, b)) / d);
+      const score = d * frontal * frontal;
+      if (score > best) { best = score; L = F; }
+    });
     if (!L) throw new Error('noface');
     const P = i => ({ x: L[i].x * W, y: L[i].y * H });
     const target = { eA: avg(P(33), P(133)), eB: avg(P(362), P(263)), m: avg(P(13), P(14)) };
@@ -612,13 +659,15 @@
     const hole = mk(W, H), hx = hole.getContext('2d');
     hx.fillStyle = '#fff'; hx.beginPath(); poly.forEach((p, i) => i ? hx.lineTo(p.x, p.y) : hx.moveTo(p.x, p.y)); hx.closePath(); hx.fill();
     const faceW = Math.max(...poly.map(p => p.x)) - Math.min(...poly.map(p => p.x));
-    return { kind: 'photo', name, bg, W, H, hole, target, holeC: avg(...poly), green: green ?? 0,
+    const skin = meanIn(bg, (target.eA.x + target.eB.x) / 2, (target.eA.y + target.eB.y + 2 * target.m.y) / 4, dist(target.eA, target.eB) * 0.55);
+    return { kind: 'photo', name, bg, W, H, hole, target, skin, holeC: avg(...poly), green: green ?? 0,
       feather: Math.max(4, Math.min(40, Math.round(faceW * 0.07))) };
   }
   async function chooseScene(sc) {
     scene = sc; setGeometry(sc);
     document.querySelectorAll('[data-template-only]').forEach(el => el.style.display = sc.kind === 'template' ? '' : 'none');
     $('greenAmt').value = sc.kind === 'template' ? 100 : sc.green;
+    $('matchAmt').value = sc.kind === 'template' ? 0 : 85;
     $('wrinkles').value = sc.kind === 'template' ? 25 : 0;
     $('feather').value = sc.kind === 'template' ? 0 : sc.feather;
     ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100); state.mask = { dx: 0, dy: 0 };
