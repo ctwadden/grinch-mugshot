@@ -42,7 +42,8 @@
   .btn.big{width:100%;padding:14px;font-size:16px}
   .btn.go{background:var(--red);border-color:#e05a60}
   .btn.small{padding:6px 10px;font-size:12px}
-  .drop{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;color:var(--muted);cursor:pointer;margin:8px 0}
+  .drop{border:2px dashed var(--line);border-radius:12px;padding:10px;text-align:center;color:var(--muted);cursor:pointer;margin:8px 0}
+  .tip{background:#2a2a14;border:1px solid #5b5a2a;border-radius:10px;padding:10px 12px;font-size:14px;margin:6px 0 10px}
   .drop.hot{border-color:var(--green);color:var(--ink)}
   .hint{font-size:13px;color:var(--muted);margin:6px 0}
   .check{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
@@ -67,17 +68,21 @@
   <section class="controls">
     <details open>
       <summary><span class="n">1</span> Your photo</summary>
-      <div class="drop" id="drop">
-        <strong>Choose a photo</strong> or drop it here<br>
-        <span class="hint">Face the camera, no glasses, good light.</span>
+      <div class="tip">👓 <strong>Take your glasses off for the photo.</strong> Grinch glasses snap on in step 6.<br>Look straight at the camera, good light, hair off your face.</div>
+      <div class="tools">
+        <button class="btn" id="selfieBtn">📷 Take a selfie</button>
+        <button class="btn" id="chooseBtn">🖼 Choose a photo</button>
       </div>
+      <div class="drop" id="drop">or drop a photo here</div>
       <input type="file" id="file" accept="image/*" hidden>
-      <p class="privacy">🔒 Your photo never leaves this device. Everything happens in your browser.</p>
+      <input type="file" id="selfie" accept="image/*" capture="user" hidden>
+      <p class="privacy">🔒 Your photo never leaves this device. Face finding and everything else happens in your browser.</p>
     </details>
 
     <details open>
       <summary><span class="n">2</span> Line up your face</summary>
-      <p class="hint">Drag the picture to move. Scroll or pinch to resize. Line your eyes, nose and mouth up with the Grinch's.</p>
+      <p class="hint">Your face lines up by itself. To fine-tune, drag the picture, scroll or pinch to resize, or use the arrow keys.</p>
+      <div class="tools" style="margin-bottom:4px"><button class="btn small" id="autoBtn">✨ Auto line-up</button></div>
       <div class="seg" id="dragTarget">
         <button data-v="face" class="on">Drag: Face</button>
         <button data-v="mask">Drag: Mask</button>
@@ -120,7 +125,8 @@
 
     <details open>
       <summary><span class="n">6</span> Extras</summary>
-      <label class="check"><input type="checkbox" id="glassesOn"> Add glasses</label>
+      <label class="check"><input type="checkbox" id="glassesOn"> Add glasses (they snap to your eyes)</label>
+      <div class="tools"><button class="btn small" id="glassesSnap">Snap glasses to eyes</button></div>
       <label class="row">Glasses size <input type="range" id="glassesScale" min="50" max="160" value="100"><output></output></label>
       <label class="row">Glasses tilt <input type="range" id="glassesRot" min="-25" max="25" value="0" step="0.5"><output></output></label>
     </details>
@@ -144,7 +150,11 @@
   const FACE_BOX = { x: 294, y: 313, w: 496, h: 744 }; // where the template's face sat
   const BOARD = { naughty: { x: 256, y: 1085 }, nice: { x: 234, y: 1064 } };
   const PLATE = { naughty: { x: 366, y: 1517 }, nice: { x: 359, y: 1517 } };
-  const GLASSES0 = { x: 555, y: 754 };          // default glasses centre
+  // Where the template's eyes and mouth are (measured with the same face finder on the PSD face)
+  const TARGET = { eA: { x: 443.5, y: 616.8 }, eB: { x: 646.1, y: 622.6 }, m: { x: 547.5, y: 829.1 } };
+  const GLASSES_W = 2.5, GLASSES_DY = 0.18;      // glasses width and drop, in eye-distances
+  const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+  const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
 
   const $ = id => document.getElementById(id);
   const out = $('out'), ctx = out.getContext('2d');
@@ -158,7 +168,8 @@
     processed: null,      // green/adjusted canvas
     face: { x: HOLE_C.x, y: HOLE_C.y, s: 1, r: 0 },
     mask: { dx: 0, dy: 0 },
-    glasses: { x: GLASSES0.x, y: GLASSES0.y },
+    glasses: { x: 0, y: 0, base: 1, rot: 0 },
+    eyes: null,           // detected eyes in photo pixels
     version: 'naughty',
     dragTarget: 'face',
     dragging: false,
@@ -295,9 +306,9 @@
     x.globalAlpha = 1;
     // 3. glasses
     if ($('glassesOn').checked) {
-      const g = A.glasses, gs = val('glassesScale') / 100;
+      const g = A.glasses, gs = state.glasses.base * val('glassesScale') / 100;
       x.save();
-      x.translate(state.glasses.x, state.glasses.y); x.rotate(val('glassesRot') * Math.PI/180); x.scale(gs, gs);
+      x.translate(state.glasses.x, state.glasses.y); x.rotate((state.glasses.rot + val('glassesRot')) * Math.PI/180); x.scale(gs, gs);
       x.drawImage(g, -g.width/2, -g.height/2);
       x.restore();
     }
@@ -349,20 +360,93 @@
       const c = mk(Math.round(img.naturalWidth*k), Math.round(img.naturalHeight*k));
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
-      state.photo = c;
-      // first guess: a selfie's face fills ~55% of the picture's width
+      state.photo = c; state.eyes = null;
+      // first guess until the face finder answers: a selfie's face fills ~55% of the picture's width
       const s = (FACE_BOX.w * 1.05) / (c.width * 0.55);
       state.face = { x: HOLE_C.x, y: HOLE_C.y - 20, s, r: 0 };
       $('faceScale').value = 100; $('faceRot').value = 0; baseScale = s;
       syncOutputs();
       processPhoto(); render();
-      status.textContent = 'Now drag your face so your eyes, nose and mouth sit in the Grinch\'s face.';
+      autoLineUp();
     }).catch(() => status.textContent = 'Could not open that picture. Try a JPG or PNG.');
   }
   let baseScale = 1;
+
+  // ---- Face finder (MediaPipe, runs on this device) ----
+  let finderP = null;
+  function getFinder() {
+    if (!finderP) finderP = (async () => {
+      const V = await import(MP + '/vision_bundle.mjs');
+      const fs = await V.FilesetResolver.forVisionTasks(MP + '/wasm');
+      const opts = d => ({ baseOptions: { modelAssetPath: MODEL, delegate: d }, runningMode: 'IMAGE', numFaces: 1 });
+      try { return await V.FaceLandmarker.createFromOptions(fs, opts('GPU')); }
+      catch (e) { return await V.FaceLandmarker.createFromOptions(fs, opts('CPU')); }
+    })();
+    finderP.catch(() => { finderP = null; });
+    return finderP;
+  }
+  const avg = (...ps) => ({ x: ps.reduce((s, p) => s + p.x, 0) / ps.length, y: ps.reduce((s, p) => s + p.y, 0) / ps.length });
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const ang = (a, b) => Math.atan2(b.y - a.y, b.x - a.x);
+  async function findFace() {
+    const fl = await getFinder();
+    const c = state.photo, r = fl.detect(c);
+    const L = r.faceLandmarks && r.faceLandmarks[0];
+    if (!L) return null;
+    const P = i => ({ x: L[i].x * c.width, y: L[i].y * c.height });
+    return { eA: avg(P(33), P(133)), eB: avg(P(362), P(263)), m: avg(P(13), P(14)) };
+  }
+  // photo pixel -> panel pixel with the current face transform
+  function toPanel(p) {
+    const f = state.face, c = state.photo, r = f.r * Math.PI / 180;
+    const dx = (p.x - c.width / 2) * f.s, dy = (p.y - c.height / 2) * f.s;
+    return { x: f.x + dx * Math.cos(r) - dy * Math.sin(r), y: f.y + dx * Math.sin(r) + dy * Math.cos(r) };
+  }
+  function alignTo(e) {
+    const tMid = avg(TARGET.eA, TARGET.eB), pMid = avg(e.eA, e.eB);
+    const r = ang(TARGET.eA, TARGET.eB) - ang(e.eA, e.eB);
+    const s1 = dist(TARGET.eA, TARGET.eB) / dist(e.eA, e.eB);
+    const s2 = dist(tMid, TARGET.m) / Math.max(1, dist(pMid, e.m));
+    const s = s1 * 0.6 + s2 * 0.4;
+    // pin the point halfway between eyes and mouth
+    const tP = avg(tMid, TARGET.m), pP = avg(pMid, e.m), c = state.photo;
+    const dx = (pP.x - c.width / 2) * s, dy = (pP.y - c.height / 2) * s;
+    state.face = { s, r: r * 180 / Math.PI,
+      x: tP.x - (dx * Math.cos(r) - dy * Math.sin(r)),
+      y: tP.y - (dx * Math.sin(r) + dy * Math.cos(r)) };
+    baseScale = s; $('faceScale').value = 100;
+    const deg = Math.max(-30, Math.min(30, state.face.r)); state.face.r = deg; $('faceRot').value = deg.toFixed(1);
+    syncOutputs();
+  }
+  function snapGlasses() {
+    let a = TARGET.eA, b = TARGET.eB;
+    if (state.photo && state.eyes) { a = toPanel(state.eyes.eA); b = toPanel(state.eyes.eB); }
+    const d = dist(a, b), t = ang(a, b), mid = avg(a, b);
+    state.glasses = { x: mid.x - Math.sin(t) * GLASSES_DY * d, y: mid.y + Math.cos(t) * GLASSES_DY * d,
+      base: d * GLASSES_W / A.glasses.width, rot: t * 180 / Math.PI };
+    $('glassesScale').value = 100; $('glassesRot').value = 0; syncOutputs();
+  }
+  async function autoLineUp() {
+    if (!state.photo) { status.textContent = 'Choose a photo first.'; return; }
+    status.textContent = 'Finding your face…';
+    try {
+      const e = await findFace();
+      if (!e) { status.textContent = 'Could not find a face. Try a clearer, front-on photo, or line it up by dragging.'; return; }
+      state.eyes = e; alignTo(e); snapGlasses(); render();
+      status.textContent = 'Lined up! Fine-tune by dragging, or tweak the sliders. Then download.';
+    } catch (err) {
+      console.warn(err);
+      status.textContent = 'Auto line-up is not available here. Drag your face so your eyes, nose and mouth sit in the Grinch\'s face.';
+    }
+  }
   const drop = $('drop'), file = $('file');
   drop.onclick = () => file.click();
-  file.onchange = () => useFile(file.files[0]);
+  $('chooseBtn').onclick = () => file.click();
+  $('selfieBtn').onclick = () => $('selfie').click();
+  file.onchange = () => { useFile(file.files[0]); file.value = ''; };
+  $('selfie').onchange = () => { useFile($('selfie').files[0]); $('selfie').value = ''; };
+  $('autoBtn').onclick = () => autoLineUp();
+  $('glassesSnap').onclick = () => { $('glassesOn').checked = true; snapGlasses(); render(); };
   ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('hot'); }));
   ['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('hot'); }));
   drop.addEventListener('drop', ev => useFile(ev.dataTransfer.files[0]));
@@ -382,7 +466,7 @@
     .forEach(id => $(id).addEventListener('input', () => { syncOutputs(); render(); }));
   $('faceScale').addEventListener('input', () => { state.face.s = baseScale * val('faceScale') / 100; syncOutputs(); render(); });
   $('faceRot').addEventListener('input', () => { state.face.r = val('faceRot'); syncOutputs(); render(); });
-  $('glassesOn').addEventListener('change', () => { if ($('glassesOn').checked) setSeg('dragTarget', 'glasses'); });
+  $('glassesOn').addEventListener('change', () => { if ($('glassesOn').checked) { snapGlasses(); render(); } });
   function setSeg(id, v) {
     document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === v));
     if (id === 'version') state.version = v; else state.dragTarget = v;
@@ -404,7 +488,7 @@
     return { x, y, k };
   }
   function moveBy(dx, dy) {
-    if (state.dragTarget === 'face') { state.face.x += dx; state.face.y += dy; }
+    if (state.dragTarget === 'face') { state.face.x += dx; state.face.y += dy; state.glasses.x += dx; state.glasses.y += dy; }
     else if (state.dragTarget === 'mask') { state.mask.dx += dx; state.mask.dy += dy; }
     else { state.glasses.x += dx; state.glasses.y += dy; if (!$('glassesOn').checked) { $('glassesOn').checked = true; } }
     render();
@@ -469,9 +553,9 @@
   Promise.all(['grinch.jpg','hole.png','board-naughty.webp','board-nice.webp','plate.jpg','glasses.png']
     .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg|webp)$/, '')] = i)))
     .then(() => document.fonts ? document.fonts.load('72px Anton').catch(() => {}) : null)
-    .then(() => { buildHole(A.hole); render(); status.textContent = 'Choose a photo to start.'; })
+    .then(() => { buildHole(A.hole); snapGlasses(); render(); status.textContent = 'Take a selfie or choose a photo to start.'; getFinder().catch(() => {}); })
     .catch(() => status.textContent = 'Could not load the template images.');
-  window.__grinch = { state, render, useFile }; // for testing
+  window.__grinch = { state, render, useFile, autoLineUp }; // for testing
 })();
 </script>
 </body>
