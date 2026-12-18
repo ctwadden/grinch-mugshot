@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grinch Mugshot Maker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --bg:#10180f; --panel:#18241a; --line:#2c3d2e; --ink:#eef3e8; --muted:#a9b8a3;
+    --green:#8fb33a; --red:#c8323a; --accent:#e8d36a;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Inter,system-ui,sans-serif}
+  header{padding:18px 22px 6px;display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+  header h1{margin:0;font:400 34px/1 Anton,Impact,sans-serif;letter-spacing:.5px}
+  header h1 span{color:var(--green)}
+  header p{margin:0;color:var(--muted)}
+  main{display:grid;grid-template-columns:360px 1fr;gap:18px;padding:12px 22px 28px;align-items:start}
+  @media (max-width:860px){
+    main{grid-template-columns:1fr;padding:8px 12px 28px}
+    .stage{order:-1;top:0;z-index:5;background:var(--bg);padding:6px 0 8px}
+    .stage canvas#out{max-height:42vh}
+    .stagebar{margin-top:6px}
+  }
+  .controls{display:flex;flex-direction:column;gap:12px}
+  details{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:4px 14px 12px}
+  summary{cursor:pointer;font-weight:800;padding:10px 0 6px;list-style:none;display:flex;gap:10px;align-items:center}
+  summary::-webkit-details-marker{display:none}
+  summary .n{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--green);color:#10180f;font-size:13px}
+  label.row{display:grid;grid-template-columns:118px 1fr 44px;gap:8px;align-items:center;margin:8px 0;font-size:14px;color:var(--muted)}
+  label.row output{text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);font-size:13px}
+  input[type=range]{width:100%;accent-color:var(--green)}
+  input[type=text]{width:100%;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:#0e150d;color:var(--ink);font:inherit}
+  .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:8px 0}
+  .seg button{flex:1;padding:8px 6px;background:transparent;color:var(--muted);border:0;font:600 14px Inter,sans-serif;cursor:pointer}
+  .seg button.on{background:var(--green);color:#10180f}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:10px;border:1px solid var(--line);background:#223322;color:var(--ink);font:700 14px Inter,sans-serif;cursor:pointer}
+  .btn:hover{filter:brightness(1.15)}
+  .btn.big{width:100%;padding:14px;font-size:16px}
+  .btn.go{background:var(--red);border-color:#e05a60}
+  .btn.small{padding:6px 10px;font-size:12px}
+  .drop{border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;color:var(--muted);cursor:pointer;margin:8px 0}
+  .drop.hot{border-color:var(--green);color:var(--ink)}
+  .hint{font-size:13px;color:var(--muted);margin:6px 0}
+  .check{display:flex;gap:8px;align-items:center;margin:8px 0;font-size:14px}
+  .stage{position:sticky;top:12px}
+  .canvasWrap{background:#000;border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;justify-content:center}
+  canvas#out{display:block;max-width:100%;max-height:calc(100vh - 150px);height:auto;touch-action:none;cursor:grab}
+  canvas#out.dragging{cursor:grabbing}
+  .stagebar{display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;align-items:center}
+  .stagebar .hint{flex:1;min-width:200px}
+  .privacy{font-size:12px;color:var(--muted);padding:0 4px}
+  .tools{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+  input[type=color]{width:44px;height:30px;border:1px solid var(--line);border-radius:6px;background:none;padding:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Grinch <span>Mugshot</span> Maker</h1>
+  <p>Upload your face, line it up, add your name, download.</p>
+</header>
+
+<main>
+  <section class="controls">
+    <details open>
+      <summary><span class="n">1</span> Your photo</summary>
+      <div class="drop" id="drop">
+        <strong>Choose a photo</strong> or drop it here<br>
+        <span class="hint">Face the camera, no glasses, good light.</span>
+      </div>
+      <input type="file" id="file" accept="image/*" hidden>
+      <p class="privacy">🔒 Your photo never leaves this device. Everything happens in your browser.</p>
+    </details>
+
+    <details open>
+      <summary><span class="n">2</span> Line up your face</summary>
+      <p class="hint">Drag the picture to move. Scroll or pinch to resize. Line your eyes, nose and mouth up with the Grinch's.</p>
+      <div class="seg" id="dragTarget">
+        <button data-v="face" class="on">Drag: Face</button>
+        <button data-v="mask">Drag: Mask</button>
+        <button data-v="glasses">Drag: Glasses</button>
+      </div>
+      <label class="row">Face size <input type="range" id="faceScale" min="20" max="300" value="100"><output></output></label>
+      <label class="row">Tilt <input type="range" id="faceRot" min="-30" max="30" value="0" step="0.5"><output></output></label>
+      <label class="check"><input type="checkbox" id="ghost"> See-through Grinch (helps line up)</label>
+    </details>
+
+    <details open>
+      <summary><span class="n">3</span> Make it green</summary>
+      <label class="row">Green amount <input type="range" id="greenAmt" min="0" max="100" value="100"><output></output></label>
+      <label class="row">Green colour <span><input type="color" id="greenCol" value="#a5903e"></span><output></output></label>
+      <label class="row">Brightness <input type="range" id="bright" min="50" max="150" value="100"><output></output></label>
+      <label class="row">Contrast <input type="range" id="contrast" min="50" max="170" value="110"><output></output></label>
+      <label class="row">Grinch wrinkles <input type="range" id="wrinkles" min="0" max="100" value="25"><output></output></label>
+    </details>
+
+    <details open>
+      <summary><span class="n">4</span> Blend the mask</summary>
+      <label class="row">Mask size <input type="range" id="maskScale" min="70" max="140" value="100"><output></output></label>
+      <label class="row">Mask width <input type="range" id="maskW" min="70" max="140" value="100"><output></output></label>
+      <label class="row">Feathering <input type="range" id="feather" min="0" max="40" value="0"><output></output></label>
+      <label class="row">Face shows <input type="range" id="faceShow" min="0" max="100" value="100"><output></output></label>
+      <div class="tools"><button class="btn small" id="resetMask">Reset mask</button></div>
+    </details>
+
+    <details open>
+      <summary><span class="n">5</span> Wanted sign</summary>
+      <div class="seg" id="version">
+        <button data-v="naughty" class="on">Naughty</button>
+        <button data-v="nice">Nice</button>
+        <button data-v="both">Both</button>
+      </div>
+      <label class="row" style="grid-template-columns:118px 1fr">Name <input type="text" id="name1" maxlength="22" value="Your Name"></label>
+      <label class="row" style="grid-template-columns:118px 1fr">Number <input type="text" id="name2" maxlength="14" value=""></label>
+      <div class="tools"><button class="btn small" id="newNum">New number</button></div>
+    </details>
+
+    <details open>
+      <summary><span class="n">6</span> Extras</summary>
+      <label class="check"><input type="checkbox" id="glassesOn"> Add glasses</label>
+      <label class="row">Glasses size <input type="range" id="glassesScale" min="50" max="160" value="100"><output></output></label>
+      <label class="row">Glasses tilt <input type="range" id="glassesRot" min="-25" max="25" value="0" step="0.5"><output></output></label>
+    </details>
+  </section>
+
+  <section class="stage">
+    <div class="canvasWrap"><canvas id="out" width="1102" height="1700"></canvas></div>
+    <div class="stagebar">
+      <span class="hint" id="status">Loading the Grinch…</span>
+      <button class="btn" id="resetAll">Start over</button>
+      <button class="btn go" id="download">⬇ Download PNG</button>
+    </div>
+  </section>
+</main>
+
+<script>
+(() => {
+  // ---- Template geometry (pixels in one 1102 x 1700 panel) ----
+  const PW = 1102, PH = 1700, GAP = 14;
+  const HOLE_C = { x: 554.5, y: 697 };          // centre of the face hole
+  const FACE_BOX = { x: 294, y: 313, w: 496, h: 744 }; // where the template's face sat
+  const BOARD = { naughty: { x: 256, y: 1085 }, nice: { x: 234, y: 1064 } };
+  const PLATE = { naughty: { x: 366, y: 1517 }, nice: { x: 359, y: 1517 } };
+  const GLASSES0 = { x: 555, y: 754 };          // default glasses centre
+
+  const $ = id => document.getElementById(id);
+  const out = $('out'), ctx = out.getContext('2d');
+  const status = $('status');
+
+  const A = {}; // assets
+  const load = src => new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = src; });
+
+  const state = {
+    photo: null,          // source canvas (downscaled)
+    processed: null,      // green/adjusted canvas
+    face: { x: HOLE_C.x, y: HOLE_C.y, s: 1, r: 0 },
+    mask: { dx: 0, dy: 0 },
+    glasses: { x: GLASSES0.x, y: GLASSES0.y },
+    version: 'naughty',
+    dragTarget: 'face',
+    dragging: false,
+  };
+
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const val = id => parseFloat($(id).value);
+
+  // ---- Mask: build alpha from the white-on-black hole image ----
+  let holeBase = null;            // canvas, alpha = face visibility
+  const featherCache = new Map();
+  function buildHole(img) {
+    const c = mk(img.width, img.height), x = c.getContext('2d');
+    x.drawImage(img, 0, 0);
+    const d = x.getImageData(0, 0, c.width, c.height), p = d.data;
+    for (let i = 0; i < p.length; i += 4) { const a = p[i]; p[i] = p[i+1] = p[i+2] = 255; p[i+3] = a; }
+    x.putImageData(d, 0, 0);
+    holeBase = c;
+  }
+  // Separable box blur x3 (works in every browser, no ctx.filter needed)
+  function blurAlpha(src, radius) {
+    if (radius <= 0) return src;
+    if (featherCache.has(radius)) return featherCache.get(radius);
+    const k = 2, w = Math.round(src.width / k), h = Math.round(src.height / k);
+    const c = mk(w, h), x = c.getContext('2d');
+    x.drawImage(src, 0, 0, w, h);
+    const d = x.getImageData(0, 0, w, h), p = d.data;
+    let a = new Float32Array(w * h), b = new Float32Array(w * h);
+    for (let i = 0; i < w * h; i++) a[i] = p[i*4+3];
+    const r = Math.max(1, Math.round(radius / k / 1.7));
+    for (let pass = 0; pass < 3; pass++) {
+      for (let y = 0; y < h; y++) { // horizontal
+        let s = 0, row = y * w;
+        for (let i = -r; i <= r; i++) s += a[row + Math.min(w-1, Math.max(0, i))];
+        for (let xx = 0; xx < w; xx++) {
+          b[row + xx] = s / (2*r+1);
+          s += a[row + Math.min(w-1, xx + r + 1)] - a[row + Math.max(0, xx - r)];
+        }
+      }
+      for (let xx = 0; xx < w; xx++) { // vertical
+        let s = 0;
+        for (let i = -r; i <= r; i++) s += b[Math.min(h-1, Math.max(0, i)) * w + xx];
+        for (let y = 0; y < h; y++) {
+          a[y*w + xx] = s / (2*r+1);
+          s += b[Math.min(h-1, y + r + 1) * w + xx] - b[Math.max(0, y - r) * w + xx];
+        }
+      }
+    }
+    for (let i = 0; i < w * h; i++) { p[i*4] = p[i*4+1] = p[i*4+2] = 255; p[i*4+3] = a[i]; }
+    x.putImageData(d, 0, 0);
+    featherCache.set(radius, c);
+    return c;
+  }
+
+  // ---- Photo processing: brightness, contrast, then Photoshop "Color" blend with the green ----
+  function hexRgb(h) { const n = parseInt(h.slice(1), 16); return [(n>>16)&255, (n>>8)&255, n&255]; }
+  const lum = (r, g, b) => 0.3*r + 0.59*g + 0.11*b;
+  function setLum(r, g, b, l) {
+    const d = l - lum(r, g, b); r += d; g += d; b += d;
+    const L = lum(r, g, b), n = Math.min(r, g, b), x = Math.max(r, g, b);
+    if (n < 0) { r = L + (r-L)*L/(L-n); g = L + (g-L)*L/(L-n); b = L + (b-L)*L/(L-n); }
+    if (x > 255) { r = L + (r-L)*(255-L)/(x-L); g = L + (g-L)*(255-L)/(x-L); b = L + (b-L)*(255-L)/(x-L); }
+    return [r, g, b];
+  }
+  function processPhoto() {
+    if (!state.photo) return;
+    const src = state.photo, w = src.width, h = src.height;
+    const c = state.processed && state.processed.width === w && state.processed.height === h ? state.processed : mk(w, h);
+    const x = c.getContext('2d');
+    const d = src.getContext('2d').getImageData(0, 0, w, h), p = d.data;
+    const br = val('bright') / 100, ct = val('contrast') / 100, amt = val('greenAmt') / 100;
+    const [gr, gg, gb] = hexRgb($('greenCol').value);
+    for (let i = 0; i < p.length; i += 4) {
+      let r = p[i]*br, g = p[i+1]*br, b = p[i+2]*br;
+      r = (r - 128)*ct + 128; g = (g - 128)*ct + 128; b = (b - 128)*ct + 128;
+      const L = Math.max(0, Math.min(255, lum(r, g, b)));
+      const [cr, cg, cb] = setLum(gr, gg, gb, L);  // green hue, photo's light and shade
+      p[i]   = L + (cr - L)*amt;
+      p[i+1] = L + (cg - L)*amt;
+      p[i+2] = L + (cb - L)*amt;
+    }
+    x.putImageData(d, 0, 0);
+    state.processed = c;
+  }
+
+  // ---- Rendering ----
+  const faceLayer = mk(PW, PH), overLayer = mk(PW, PH);
+  function drawPhoto(x, img) {
+    const f = state.face;
+    x.save();
+    x.translate(f.x, f.y); x.rotate(f.r * Math.PI/180); x.scale(f.s, f.s);
+    x.drawImage(img, -img.width/2, -img.height/2);
+    x.restore();
+  }
+  function renderPanel(x, version, ox) {
+    x.save(); x.translate(ox, 0);
+    x.drawImage(A.grinch, 0, 0, PW, PH);
+    // 1. face layer: green face + a little Grinch skin texture, clipped to the photo
+    if (state.processed) {
+      const f = faceLayer.getContext('2d');
+      f.clearRect(0, 0, PW, PH);
+      f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1;
+      drawPhoto(f, state.processed);
+      const w = val('wrinkles') / 100;
+      if (w > 0) {
+        f.globalCompositeOperation = 'overlay'; f.globalAlpha = w;
+        f.drawImage(A.grinch, 0, 0, PW, PH);
+        f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1;
+        drawPhoto(f, state.processed);
+      }
+      f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1;
+      x.drawImage(faceLayer, 0, 0);
+    }
+    // 2. Grinch on top with the face hole cut out
+    const o = overLayer.getContext('2d');
+    o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
+    o.clearRect(0, 0, PW, PH);
+    o.drawImage(A.grinch, 0, 0, PW, PH);
+    if (state.processed) {
+      const hole = blurAlpha(holeBase, val('feather'));
+      const s = val('maskScale') / 100, sw = s * val('maskW') / 100;
+      o.globalCompositeOperation = 'destination-out';
+      o.globalAlpha = val('faceShow') / 100;
+      o.save();
+      o.translate(HOLE_C.x + state.mask.dx, HOLE_C.y + state.mask.dy);
+      o.scale(sw, s);
+      o.translate(-HOLE_C.x, -HOLE_C.y);
+      o.drawImage(hole, 0, 0, PW, PH);
+      o.restore();
+      o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
+    }
+    x.globalAlpha = ($('ghost').checked || (state.dragging && state.dragTarget === 'face')) ? 0.45 : 1;
+    x.drawImage(overLayer, 0, 0);
+    x.globalAlpha = 1;
+    // 3. glasses
+    if ($('glassesOn').checked) {
+      const g = A.glasses, gs = val('glassesScale') / 100;
+      x.save();
+      x.translate(state.glasses.x, state.glasses.y); x.rotate(val('glassesRot') * Math.PI/180); x.scale(gs, gs);
+      x.drawImage(g, -g.width/2, -g.height/2);
+      x.restore();
+    }
+    // 4. sign, plate, name
+    const b = BOARD[version], pl = PLATE[version];
+    x.drawImage(A['board-' + version], b.x, b.y);
+    x.drawImage(A.plate, pl.x, pl.y);
+    drawName(x, pl.x + A.plate.width/2, pl.y);
+    x.restore();
+  }
+  function drawName(x, cx, top) {
+    const lines = [$('name1').value.trim(), $('name2').value.trim()];
+    const maxW = A.plate.width - 40;
+    x.fillStyle = '#fbfbfb'; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+    lines.forEach((t, i) => {
+      if (!t) return;
+      let size = 72;
+      x.font = `${size}px Anton, Impact, sans-serif`;
+      const sx = 0.78, sy = 1.0;
+      let w = x.measureText(t).width * sx;
+      if (w > maxW) { size = Math.floor(size * maxW / w); x.font = `${size}px Anton, Impact, sans-serif`; }
+      x.save();
+      x.translate(cx, top + 75 + i * 72);
+      x.scale(sx, sy);
+      x.fillText(t, 0, 0);
+      x.restore();
+    });
+  }
+  let raf = 0;
+  function render() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const both = state.version === 'both';
+      const W = both ? PW*2 + GAP : PW;
+      if (out.width !== W) out.width = W;
+      ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height);
+      if (both) { renderPanel(ctx, 'naughty', 0); renderPanel(ctx, 'nice', PW + GAP); }
+      else renderPanel(ctx, state.version, 0);
+    });
+  }
+
+  // ---- Photo loading ----
+  function useFile(file) {
+    if (!file || !file.type.startsWith('image/')) { status.textContent = 'That file is not a picture. Try a JPG or PNG.'; return; }
+    const url = URL.createObjectURL(file);
+    load(url).then(img => {
+      const MAX = 1400, k = Math.min(1, MAX / Math.max(img.naturalWidth, img.naturalHeight));
+      const c = mk(Math.round(img.naturalWidth*k), Math.round(img.naturalHeight*k));
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      state.photo = c;
+      // first guess: a selfie's face fills ~55% of the picture's width
+      const s = (FACE_BOX.w * 1.05) / (c.width * 0.55);
+      state.face = { x: HOLE_C.x, y: HOLE_C.y - 20, s, r: 0 };
+      $('faceScale').value = 100; $('faceRot').value = 0; baseScale = s;
+      syncOutputs();
+      processPhoto(); render();
+      status.textContent = 'Now drag your face so your eyes, nose and mouth sit in the Grinch\'s face.';
+    }).catch(() => status.textContent = 'Could not open that picture. Try a JPG or PNG.');
+  }
+  let baseScale = 1;
+  const drop = $('drop'), file = $('file');
+  drop.onclick = () => file.click();
+  file.onchange = () => useFile(file.files[0]);
+  ['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.add('hot'); }));
+  ['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => { ev.preventDefault(); drop.classList.remove('hot'); }));
+  drop.addEventListener('drop', ev => useFile(ev.dataTransfer.files[0]));
+  out.addEventListener('dragover', ev => ev.preventDefault());
+  out.addEventListener('drop', ev => { ev.preventDefault(); useFile(ev.dataTransfer.files[0]); });
+
+  // ---- Controls ----
+  function syncOutputs() {
+    document.querySelectorAll('label.row').forEach(l => {
+      const i = l.querySelector('input[type=range]'), o = l.querySelector('output');
+      if (i && o) o.textContent = i.id.match(/Rot/) ? i.value + '°' : i.value + (['feather'].includes(i.id) ? 'px' : '%');
+    });
+  }
+  const lookIds = ['greenAmt','greenCol','bright','contrast'];
+  lookIds.forEach(id => $(id).addEventListener('input', () => { processPhoto(); syncOutputs(); render(); }));
+  ['wrinkles','maskScale','maskW','feather','faceShow','glassesScale','glassesRot','name1','name2','ghost','glassesOn']
+    .forEach(id => $(id).addEventListener('input', () => { syncOutputs(); render(); }));
+  $('faceScale').addEventListener('input', () => { state.face.s = baseScale * val('faceScale') / 100; syncOutputs(); render(); });
+  $('faceRot').addEventListener('input', () => { state.face.r = val('faceRot'); syncOutputs(); render(); });
+  $('glassesOn').addEventListener('change', () => { if ($('glassesOn').checked) setSeg('dragTarget', 'glasses'); });
+  function setSeg(id, v) {
+    document.querySelectorAll(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === v));
+    if (id === 'version') state.version = v; else state.dragTarget = v;
+    render();
+  }
+  ['version','dragTarget'].forEach(id => $(id).addEventListener('click', e => { if (e.target.dataset.v) setSeg(id, e.target.dataset.v); }));
+  $('resetMask').onclick = () => { ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100); $('feather').value = 0; state.mask = { dx: 0, dy: 0 }; syncOutputs(); render(); };
+  const newNumber = () => $('name2').value = String(Math.floor(10000000 + Math.random()*89999999));
+  $('newNum').onclick = () => { newNumber(); render(); };
+  $('resetAll').onclick = () => location.reload();
+
+  // ---- Dragging / zooming on the picture ----
+  const pointers = new Map();
+  let last = null, pinch = null;
+  function toCanvas(ev) {
+    const r = out.getBoundingClientRect(), k = out.width / r.width;
+    let x = (ev.clientX - r.left) * k, y = (ev.clientY - r.top) * k;
+    if (state.version === 'both' && x > PW) x -= PW + GAP;
+    return { x, y, k };
+  }
+  function moveBy(dx, dy) {
+    if (state.dragTarget === 'face') { state.face.x += dx; state.face.y += dy; }
+    else if (state.dragTarget === 'mask') { state.mask.dx += dx; state.mask.dy += dy; }
+    else { state.glasses.x += dx; state.glasses.y += dy; if (!$('glassesOn').checked) { $('glassesOn').checked = true; } }
+    render();
+  }
+  function zoomBy(f) {
+    if (state.dragTarget === 'face') {
+      const v = Math.max(20, Math.min(300, val('faceScale') * f)); $('faceScale').value = v; state.face.s = baseScale * v / 100;
+    } else if (state.dragTarget === 'mask') {
+      $('maskScale').value = Math.max(70, Math.min(140, val('maskScale') * f));
+    } else {
+      $('glassesScale').value = Math.max(50, Math.min(160, val('glassesScale') * f));
+    }
+    syncOutputs(); render();
+  }
+  out.addEventListener('pointerdown', ev => {
+    out.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, toCanvas(ev));
+    if (pointers.size === 1) { last = toCanvas(ev); state.dragging = true; out.classList.add('dragging'); render(); }
+    if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = Math.hypot(a.x-b.x, a.y-b.y); }
+  });
+  out.addEventListener('pointermove', ev => {
+    if (!pointers.has(ev.pointerId)) return;
+    const p = toCanvas(ev); pointers.set(ev.pointerId, p);
+    if (pointers.size === 2 && pinch) {
+      const [a, b] = [...pointers.values()]; const d = Math.hypot(a.x-b.x, a.y-b.y);
+      zoomBy(d / pinch); pinch = d; return;
+    }
+    if (last) { moveBy(p.x - last.x, p.y - last.y); last = p; }
+  });
+  const end = ev => {
+    pointers.delete(ev.pointerId);
+    if (pointers.size < 2) pinch = null;
+    if (pointers.size === 0) { last = null; state.dragging = false; out.classList.remove('dragging'); render(); }
+  };
+  out.addEventListener('pointerup', end); out.addEventListener('pointercancel', end);
+  out.addEventListener('wheel', ev => { ev.preventDefault(); zoomBy(ev.deltaY < 0 ? 1.04 : 1/1.04); }, { passive: false });
+  window.addEventListener('keydown', ev => {
+    if (ev.target.tagName === 'INPUT' && ev.target.type === 'text') return;
+    const m = { ArrowLeft: [-2,0], ArrowRight: [2,0], ArrowUp: [0,-2], ArrowDown: [0,2] }[ev.key];
+    if (m) { ev.preventDefault(); moveBy(m[0] * (ev.shiftKey ? 5 : 1), m[1] * (ev.shiftKey ? 5 : 1)); }
+  });
+
+  // ---- Download ----
+  $('download').onclick = () => {
+    const wasGhost = $('ghost').checked; $('ghost').checked = false; state.dragging = false;
+    const both = state.version === 'both';
+    const c = mk(both ? PW*2 + GAP : PW, PH), x = c.getContext('2d');
+    x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
+    if (both) { renderPanel(x, 'naughty', 0); renderPanel(x, 'nice', PW + GAP); } else renderPanel(x, state.version, 0);
+    $('ghost').checked = wasGhost;
+    const name = ($('name1').value.trim() || 'grinch').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
+    c.toBlob(b => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(b); a.download = `grinch-mugshot-${name}.png`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    }, 'image/png');
+  };
+
+  // ---- Start ----
+  newNumber(); syncOutputs();
+  Promise.all(['grinch.jpg','hole.png','board-naughty.png','board-nice.png','plate.jpg','glasses.png']
+    .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg)$/, '')] = i)))
+    .then(() => document.fonts ? document.fonts.load('72px Anton').catch(() => {}) : null)
+    .then(() => { buildHole(A.hole); render(); status.textContent = 'Choose a photo to start.'; })
+    .catch(() => status.textContent = 'Could not load the template images.');
+  window.__grinch = { state, render, useFile }; // for testing
+})();
+</script>
+</body>
+</html>
