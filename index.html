@@ -673,6 +673,8 @@
     { name: '🧝 Elf workshop', src: 'scenes/elf.webp', green: 0 },
     { name: '💡 Plug in the lights', src: 'scenes/lights.webp', green: 0 },
     { name: '🛷 Sleigh ride', src: 'scenes/sleigh.webp', green: 0 },
+    // keep: where the real person's face is (fractions of width/height), so puppet faces are ignored
+    { name: '☃️ Stop-motion snow buddies', src: 'scenes/stopmotion.webp', green: 0, keep: [[0.385, 0.24]] },
     { name: '📸 Retro catalogue (group)', src: 'scenes/catalogue.webp', green: 0 },
   ];
   let scene = { kind: 'template', name: 'Grinch Mugshot', bg: null };
@@ -685,7 +687,7 @@
     out.height = PH;
   }
   // Build a scene from any photo with one face in it
-  async function photoScene(img, name, green) {
+  async function photoScene(img, name, green, keep) {
     const k = Math.min(1102 / img.naturalWidth, 1800 / img.naturalHeight, 1);
     const W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
     const bg = mk(W, H); bg.getContext('2d').drawImage(img, 0, 0, W, H);
@@ -715,7 +717,9 @@
     const kept = [];
     faces.forEach(f => { if (!kept.some(k => dist(k.mid, f.mid) < Math.max(k.d, f.d) * 0.8)) kept.push(f); });
     const maxD = kept.length ? Math.max(...kept.filter(f => f.frontal > 0.55).map(f => f.d), 0) : 0;
-    const good = kept.filter(f => f.frontal > 0.55 && f.d >= maxD * 0.45).sort((p, q) => p.mid.x - q.mid.x);
+    let good = kept.filter(f => f.frontal > 0.55 && f.d >= maxD * 0.45).sort((p, q) => p.mid.x - q.mid.x);
+    if (keep && good.length) good = keep.map(([fx, fy]) => good.reduce((b, f) =>
+      dist(f.mid, { x: fx * W, y: fy * H }) < dist(b.mid, { x: fx * W, y: fy * H }) ? f : b));
     if (!good.length) throw new Error('noface');
     const slots = good.map(g => faceSlot(g.F, W, H, bg));
     return { kind: 'photo', name, bg, W, H, slots, green: green ?? 0 };
@@ -768,7 +772,7 @@
         if (s.key === 'custom') return chooseScene(scene);
         status.textContent = 'Setting up the scene…';
         try {
-          if (!sceneCache.has(s.src)) sceneCache.set(s.src, await photoScene(await load(s.src), s.name, s.green));
+          if (!sceneCache.has(s.src)) sceneCache.set(s.src, await photoScene(await load(s.src), s.name, s.green, s.keep));
           const sc = sceneCache.get(s.src); await chooseScene(sc);
           status.textContent = sc.slots.length > 1 ? `Group photo: ${sc.slots.length} people. Add a photo for each person (Person 1 first).` : 'Scene ready. Add your photo, or fine-tune.';
         } catch (e) { status.textContent = 'Could not set up that scene.'; }
