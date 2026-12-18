@@ -725,7 +725,8 @@
     });
     if (mine && good.some(f => f.human)) good = good.filter(f => f.human);
     good.sort((p, q) => p.mid.x - q.mid.x);
-    if (keep && good.length) good = keep.map(([fx, fy]) => good.reduce((b, f) =>
+    const any = kept.filter(f => f.frontal > 0.55);           // a hint may point at a small face
+    if (keep && any.length) good = keep.map(([fx, fy]) => any.reduce((b, f) =>
       dist(f.mid, { x: fx * W, y: fy * H }) < dist(b.mid, { x: fx * W, y: fy * H }) ? f : b));
     if (!good.length) throw new Error('noface');
     const slots = good.map(g => faceSlot(g.F, W, H, bg));
