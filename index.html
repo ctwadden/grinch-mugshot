@@ -43,6 +43,9 @@
   .btn.go{background:var(--red);border-color:#e05a60}
   .btn.small{padding:6px 10px;font-size:12px}
   .drop{border:2px dashed var(--line);border-radius:12px;padding:10px;text-align:center;color:var(--muted);cursor:pointer;margin:8px 0}
+  .scenes{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+  .scenes button{padding:10px 8px;border-radius:10px;border:1px solid var(--line);background:#0e150d;color:var(--ink);font:600 14px Inter,sans-serif;cursor:pointer;text-align:left}
+  .scenes button.on{border-color:var(--green);background:#22331a;box-shadow:0 0 0 1px var(--green) inset}
   .tip{background:#2a2a14;border:1px solid #5b5a2a;border-radius:10px;padding:10px 12px;font-size:14px;margin:6px 0 10px}
   .drop.hot{border-color:var(--green);color:var(--ink)}
   .hint{font-size:13px;color:var(--muted);margin:6px 0}
@@ -67,6 +70,14 @@
 <main>
   <section class="controls">
     <details open>
+      <summary><span class="n">★</span> Pick a scene</summary>
+      <div class="scenes" id="scenes"></div>
+      <div class="tools"><button class="btn small" id="sceneBtn">📁 Use your own scene photo</button></div>
+      <input type="file" id="sceneFile" accept="image/*" hidden>
+      <p class="hint">Any photo with one clear, front-facing face works as a scene: Santa's lap, an elf, a sleigh ride… Your face goes where that face is.</p>
+    </details>
+
+    <details open>
       <summary><span class="n">1</span> Your photo</summary>
       <div class="tip">👓 <strong>Take your glasses off for the photo.</strong> Grinch glasses snap on in step 6.<br>Look straight at the camera, good light, hair off your face.</div>
       <div class="tools">
@@ -90,7 +101,7 @@
       </div>
       <label class="row">Face size <input type="range" id="faceScale" min="20" max="300" value="100"><output></output></label>
       <label class="row">Tilt <input type="range" id="faceRot" min="-30" max="30" value="0" step="0.5"><output></output></label>
-      <label class="check"><input type="checkbox" id="ghost"> See-through Grinch (helps line up)</label>
+      <label class="check"><input type="checkbox" id="ghost"> See-through scene (helps line up)</label>
     </details>
 
     <details open>
@@ -113,7 +124,7 @@
 
     <details open>
       <summary><span class="n">5</span> Wanted sign</summary>
-      <div class="seg" id="version">
+      <div class="seg" id="version" data-template-only>
         <button data-v="naughty" class="on">Naughty</button>
         <button data-v="nice">Nice</button>
         <button data-v="both">Both</button>
@@ -145,13 +156,13 @@
 <script>
 (() => {
   // ---- Template geometry (pixels in one 1102 x 1700 panel) ----
-  const PW = 1102, PH = 1700, GAP = 14;
-  const HOLE_C = { x: 554.5, y: 697 };          // centre of the face hole
+  let PW = 1102, PH = 1700; const GAP = 14;
+  let HOLE_C = { x: 554.5, y: 697 };            // centre of the face hole
   const FACE_BOX = { x: 294, y: 313, w: 496, h: 744 }; // where the template's face sat
   const BOARD = { naughty: { x: 256, y: 1085 }, nice: { x: 234, y: 1064 } };
   const PLATE = { naughty: { x: 366, y: 1517 }, nice: { x: 359, y: 1517 } };
   // Where the template's eyes and mouth are (measured with the same face finder on the PSD face)
-  const TARGET = { eA: { x: 443.5, y: 616.8 }, eB: { x: 646.1, y: 622.6 }, m: { x: 547.5, y: 829.1 } };
+  let TARGET = { eA: { x: 443.5, y: 616.8 }, eB: { x: 646.1, y: 622.6 }, m: { x: 547.5, y: 829.1 } };
   const GLASSES_W = 2.5, GLASSES_DY = 0.18;      // glasses width and drop, in eye-distances
   const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
   const MODEL = 'https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
@@ -256,7 +267,7 @@
   }
 
   // ---- Rendering ----
-  const faceLayer = mk(PW, PH), overLayer = mk(PW, PH);
+  let faceLayer = mk(PW, PH), overLayer = mk(PW, PH);
   function drawPhoto(x, img) {
     const f = state.face;
     x.save();
@@ -266,7 +277,8 @@
   }
   function renderPanel(x, version, ox) {
     x.save(); x.translate(ox, 0);
-    x.drawImage(A.grinch, 0, 0, PW, PH);
+    const BG = scene.bg;
+    x.drawImage(BG, 0, 0, PW, PH);
     // 1. face layer: green face + a little Grinch skin texture, clipped to the photo
     if (state.processed) {
       const f = faceLayer.getContext('2d');
@@ -276,7 +288,7 @@
       const w = val('wrinkles') / 100;
       if (w > 0) {
         f.globalCompositeOperation = 'overlay'; f.globalAlpha = w;
-        f.drawImage(A.grinch, 0, 0, PW, PH);
+        f.drawImage(BG, 0, 0, PW, PH);
         f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1;
         drawPhoto(f, state.processed);
       }
@@ -287,7 +299,7 @@
     const o = overLayer.getContext('2d');
     o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
     o.clearRect(0, 0, PW, PH);
-    o.drawImage(A.grinch, 0, 0, PW, PH);
+    o.drawImage(BG, 0, 0, PW, PH);
     if (state.processed) {
       const hole = blurAlpha(holeBase, val('feather'));
       const s = val('maskScale') / 100, sw = s * val('maskW') / 100;
@@ -312,11 +324,13 @@
       x.drawImage(g, -g.width/2, -g.height/2);
       x.restore();
     }
-    // 4. sign, plate, name
-    const b = BOARD[version], pl = PLATE[version];
-    x.drawImage(A['board-' + version], b.x, b.y);
-    x.drawImage(A.plate, pl.x, pl.y);
-    drawName(x, pl.x + A.plate.width/2, pl.y);
+    // 4. sign, plate, name (Grinch template) or a name banner (photo scenes)
+    if (scene.kind === 'template') {
+      const b = BOARD[version], pl = PLATE[version];
+      x.drawImage(A['board-' + version], b.x, b.y);
+      x.drawImage(A.plate, pl.x, pl.y);
+      drawName(x, pl.x + A.plate.width/2, pl.y);
+    } else drawBanner(x);
     x.restore();
   }
   function drawName(x, cx, top) {
@@ -337,17 +351,29 @@
       x.restore();
     });
   }
+  function drawBanner(x) {
+    const t = $('name1').value.trim();
+    if (!t || t === 'Your Name') return;
+    const h = Math.round(Math.min(PW, PH) * 0.11);
+    x.fillStyle = 'rgba(10,20,10,.72)'; x.fillRect(0, PH - h, PW, h);
+    x.fillStyle = '#fbfbfb'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    let size = Math.round(h * 0.62);
+    x.font = `${size}px Anton, Impact, sans-serif`;
+    const w = x.measureText(t).width; if (w > PW * 0.9) { size = Math.floor(size * PW * 0.9 / w); x.font = `${size}px Anton, Impact, sans-serif`; }
+    x.fillText(t, PW / 2, PH - h / 2);
+  }
   let raf = 0;
   function render() {
     if (raf) return;
     raf = requestAnimationFrame(() => {
       raf = 0;
-      const both = state.version === 'both';
+      const both = state.version === 'both' && scene.kind === 'template';
       const W = both ? PW*2 + GAP : PW;
       if (out.width !== W) out.width = W;
+      if (out.height !== PH) out.height = PH;
       ctx.fillStyle = '#000'; ctx.fillRect(0, 0, out.width, out.height);
       if (both) { renderPanel(ctx, 'naughty', 0); renderPanel(ctx, 'nice', PW + GAP); }
-      else renderPanel(ctx, state.version, 0);
+      else renderPanel(ctx, scene.kind === 'template' ? state.version : 'naughty', 0);
     });
   }
 
@@ -484,7 +510,7 @@
   function toCanvas(ev) {
     const r = out.getBoundingClientRect(), k = out.width / r.width;
     let x = (ev.clientX - r.left) * k, y = (ev.clientY - r.top) * k;
-    if (state.version === 'both' && x > PW) x -= PW + GAP;
+    if (state.version === 'both' && scene.kind === 'template' && x > PW) x -= PW + GAP;
     return { x, y, k };
   }
   function moveBy(dx, dy) {
@@ -534,10 +560,10 @@
   // ---- Download ----
   $('download').onclick = () => {
     const wasGhost = $('ghost').checked; $('ghost').checked = false; state.dragging = false;
-    const both = state.version === 'both';
+    const both = state.version === 'both' && scene.kind === 'template';
     const c = mk(both ? PW*2 + GAP : PW, PH), x = c.getContext('2d');
     x.fillStyle = '#000'; x.fillRect(0, 0, c.width, c.height);
-    if (both) { renderPanel(x, 'naughty', 0); renderPanel(x, 'nice', PW + GAP); } else renderPanel(x, state.version, 0);
+    if (both) { renderPanel(x, 'naughty', 0); renderPanel(x, 'nice', PW + GAP); } else renderPanel(x, scene.kind === 'template' ? state.version : 'naughty', 0);
     $('ghost').checked = wasGhost;
     const name = ($('name1').value.trim() || 'grinch').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
     c.toBlob(b => {
@@ -548,14 +574,105 @@
     }, 'image/png');
   };
 
+  // ---- Scenes ----
+  // To add a built-in scene: put a photo in scenes/ and add a line here.
+  // The face in the photo is found automatically and becomes the hole.
+  const PHOTO_SCENES = [
+    // { name: "🎅 Santa's lap", src: 'scenes/santa.jpg', green: 0 },
+  ];
+  let scene = { kind: 'template', name: 'Grinch Mugshot', bg: null };
+  let grinchScene = null;
+  const sceneCache = new Map();
+  function setGeometry(sc) {
+    PW = sc.W; PH = sc.H; HOLE_C = sc.holeC; TARGET = sc.target; holeBase = sc.hole;
+    featherCache.clear();
+    faceLayer = mk(PW, PH); overLayer = mk(PW, PH);
+    out.height = PH;
+  }
+  // Build a scene from any photo with one face in it
+  async function photoScene(img, name, green) {
+    const k = Math.min(1102 / img.naturalWidth, 1800 / img.naturalHeight, 1);
+    const W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
+    const bg = mk(W, H); bg.getContext('2d').drawImage(img, 0, 0, W, H);
+    const fl = await getFinder();
+    const r = fl.detect(bg), L = r.faceLandmarks && r.faceLandmarks[0];
+    if (!L) throw new Error('noface');
+    const P = i => ({ x: L[i].x * W, y: L[i].y * H });
+    const target = { eA: avg(P(33), P(133)), eB: avg(P(362), P(263)), m: avg(P(13), P(14)) };
+    // Face hole: the face outline, pulled in at the sides and down from the hairline
+    const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+    const pts = OVAL.map(P), c0 = avg(...pts), eyeY = (target.eA.y + target.eB.y) / 2;
+    const brow = Math.min(P(105).y, P(334).y);
+    const poly = pts.map(p => {
+      let x = c0.x + (p.x - c0.x) * 0.9, y = p.y;
+      if (y < brow) y = brow - (brow - y) * 0.35;           // keep the scene's hairline and hat
+      else y = c0.y + (y - c0.y) * 0.97;
+      return { x, y };
+    });
+    const hole = mk(W, H), hx = hole.getContext('2d');
+    hx.fillStyle = '#fff'; hx.beginPath(); poly.forEach((p, i) => i ? hx.lineTo(p.x, p.y) : hx.moveTo(p.x, p.y)); hx.closePath(); hx.fill();
+    const faceW = Math.max(...poly.map(p => p.x)) - Math.min(...poly.map(p => p.x));
+    return { kind: 'photo', name, bg, W, H, hole, target, holeC: avg(...poly), green: green ?? 0,
+      feather: Math.max(4, Math.min(40, Math.round(faceW * 0.07))) };
+  }
+  async function chooseScene(sc) {
+    scene = sc; setGeometry(sc);
+    document.querySelectorAll('[data-template-only]').forEach(el => el.style.display = sc.kind === 'template' ? '' : 'none');
+    $('greenAmt').value = sc.kind === 'template' ? 100 : sc.green;
+    $('wrinkles').value = sc.kind === 'template' ? 25 : 0;
+    $('feather').value = sc.kind === 'template' ? 0 : sc.feather;
+    ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100); state.mask = { dx: 0, dy: 0 };
+    if (sc.kind !== 'template' && state.version === 'both') setSeg('version', 'naughty');
+    processPhoto(); syncOutputs();
+    if (state.photo && state.eyes) alignTo(state.eyes);
+    snapGlasses();
+    document.querySelectorAll('#scenes button').forEach(b => b.classList.toggle('on', b.dataset.name === sc.name));
+    render();
+  }
+  function sceneButtons() {
+    const box = $('scenes'); box.innerHTML = '';
+    const list = [{ name: '🟢 Grinch Mugshot', key: 'grinch' }, ...PHOTO_SCENES.map(s => ({ ...s, key: s.src }))];
+    if (scene.kind === 'photo' && scene.custom) list.push({ name: scene.name, key: 'custom' });
+    list.forEach(s => {
+      const b = document.createElement('button'); b.textContent = s.name; b.dataset.name = s.key === 'grinch' ? grinchScene.name : s.name;
+      b.onclick = async () => {
+        if (s.key === 'grinch') return chooseScene(grinchScene);
+        if (s.key === 'custom') return chooseScene(scene);
+        status.textContent = 'Setting up the scene…';
+        try {
+          if (!sceneCache.has(s.src)) sceneCache.set(s.src, await photoScene(await load(s.src), s.name, s.green));
+          await chooseScene(sceneCache.get(s.src)); status.textContent = 'Scene ready. Add your photo, or fine-tune.';
+        } catch (e) { status.textContent = 'Could not set up that scene.'; }
+      };
+      box.appendChild(b);
+    });
+    document.querySelectorAll('#scenes button').forEach(b => b.classList.toggle('on', b.dataset.name === scene.name));
+  }
+  $('sceneBtn').onclick = () => $('sceneFile').click();
+  $('sceneFile').onchange = async () => {
+    const f = $('sceneFile').files[0]; $('sceneFile').value = '';
+    if (!f || !f.type.startsWith('image/')) return;
+    status.textContent = 'Finding the face in your scene…';
+    try {
+      const url = URL.createObjectURL(f), img = await load(url);
+      const sc = await photoScene(img, '📷 My scene', 0); sc.custom = true; URL.revokeObjectURL(url);
+      await chooseScene(sc); sceneButtons();
+      status.textContent = state.photo ? 'Scene ready! Fine-tune if needed, then download.' : 'Scene ready! Now add your face photo in step 1.';
+    } catch (e) {
+      status.textContent = e.message === 'noface' ? 'No face found in that scene photo. Pick one with a clear, front-facing face.' : 'Could not set up that scene photo.';
+    }
+  };
+
   // ---- Start ----
   newNumber(); syncOutputs();
   Promise.all(['grinch.jpg','hole.png','board-naughty.webp','board-nice.webp','plate.jpg','glasses.png']
     .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg|webp)$/, '')] = i)))
     .then(() => document.fonts ? document.fonts.load('72px Anton').catch(() => {}) : null)
-    .then(() => { buildHole(A.hole); snapGlasses(); render(); status.textContent = 'Take a selfie or choose a photo to start.'; getFinder().catch(() => {}); })
+    .then(() => { buildHole(A.hole);
+      grinchScene = { kind: 'template', name: '🟢 Grinch Mugshot', bg: A.grinch, W: 1102, H: 1700, hole: holeBase, target: TARGET, holeC: HOLE_C };
+      scene = grinchScene; sceneButtons(); snapGlasses(); render(); status.textContent = 'Take a selfie or choose a photo to start.'; getFinder().catch(() => {}); })
     .catch(() => status.textContent = 'Could not load the template images.');
-  window.__grinch = { state, render, useFile, autoLineUp }; // for testing
+  window.__grinch = { state, render, useFile, autoLineUp, photoScene, chooseScene, sceneButtons, get scene() { return scene; } }; // for testing
 })();
 </script>
 </body>
