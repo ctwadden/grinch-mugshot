@@ -466,8 +466,8 @@
 
   // ---- Start ----
   newNumber(); syncOutputs();
-  Promise.all(['grinch.jpg','hole.png','board-naughty.png','board-nice.png','plate.jpg','glasses.png']
-    .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg)$/, '')] = i)))
+  Promise.all(['grinch.jpg','hole.png','board-naughty.webp','board-nice.webp','plate.jpg','glasses.png']
+    .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg|webp)$/, '')] = i)))
     .then(() => document.fonts ? document.fonts.load('72px Anton').catch(() => {}) : null)
     .then(() => { buildHole(A.hole); render(); status.textContent = 'Choose a photo to start.'; })
     .catch(() => status.textContent = 'Could not load the template images.');
