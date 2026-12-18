@@ -687,7 +687,7 @@
     out.height = PH;
   }
   // Build a scene from any photo with one face in it
-  async function photoScene(img, name, green, keep) {
+  async function photoScene(img, name, green, keep, mine) {
     const k = Math.min(1102 / img.naturalWidth, 1800 / img.naturalHeight, 1);
     const W = Math.round(img.naturalWidth * k), H = Math.round(img.naturalHeight * k);
     const bg = mk(W, H); bg.getContext('2d').drawImage(img, 0, 0, W, H);
@@ -717,7 +717,14 @@
     const kept = [];
     faces.forEach(f => { if (!kept.some(k => dist(k.mid, f.mid) < Math.max(k.d, f.d) * 0.8)) kept.push(f); });
     const maxD = kept.length ? Math.max(...kept.filter(f => f.frontal > 0.55).map(f => f.d), 0) : 0;
-    let good = kept.filter(f => f.frontal > 0.55 && f.d >= maxD * 0.45).sort((p, q) => p.mid.x - q.mid.x);
+    let good = kept.filter(f => f.frontal > 0.55 && f.d >= maxD * (mine ? 0.2 : 0.45));
+    // Puppets, cartoons and snowmen get found too: if any face has real skin tones, keep only those.
+    good.forEach(f => {
+      const c = meanIn(bg, f.mid.x, f.mid.y + f.d * 0.6, f.d * 0.5);
+      f.human = !!c && c[0] > c[1] && c[1] > c[2] && c[0] - c[2] > 18 && c[0] - c[2] < 130;
+    });
+    if (mine && good.some(f => f.human)) good = good.filter(f => f.human);
+    good.sort((p, q) => p.mid.x - q.mid.x);
     if (keep && good.length) good = keep.map(([fx, fy]) => good.reduce((b, f) =>
       dist(f.mid, { x: fx * W, y: fy * H }) < dist(b.mid, { x: fx * W, y: fy * H }) ? f : b));
     if (!good.length) throw new Error('noface');
@@ -788,7 +795,7 @@
     status.textContent = 'Finding the face in your scene…';
     try {
       const url = URL.createObjectURL(f), img = await load(url);
-      const sc = await photoScene(img, '📷 My scene', 0); sc.custom = true; URL.revokeObjectURL(url);
+      const sc = await photoScene(img, '📷 My scene', 0, null, true); sc.custom = true; URL.revokeObjectURL(url);
       await chooseScene(sc); sceneButtons();
       status.textContent = sc.slots.length > 1 ? `Found ${sc.slots.length} faces! Add a photo for each person.`
         : state.photo ? 'Scene ready! Fine-tune if needed, then download.' : 'Scene ready! Now add your face photo in step 1.';
