@@ -85,6 +85,10 @@
         <button class="btn" id="chooseBtn">🖼 Choose a photo</button>
       </div>
       <div class="drop" id="drop">or drop a photo here</div>
+      <div id="peopleBox" hidden>
+        <p class="hint" style="margin-bottom:0"><strong>Group photo:</strong> pick a person, then add their photo. Or tap a face in the picture.</p>
+        <div class="seg" id="people"></div>
+      </div>
       <input type="file" id="file" accept="image/*" hidden>
       <input type="file" id="selfie" accept="image/*" capture="user" hidden>
       <p class="privacy">🔒 Your photo never leaves this device. Face finding and everything else happens in your browser.</p>
@@ -204,7 +208,8 @@
   // Separable box blur x3 (works in every browser, no ctx.filter needed)
   function blurAlpha(src, radius) {
     if (radius <= 0) return src;
-    if (featherCache.has(radius)) return featherCache.get(radius);
+    let fc = featherCache.get(src); if (!fc) featherCache.set(src, fc = new Map());
+    if (fc.has(radius)) return fc.get(radius);
     const k = 2, w = Math.round(src.width / k), h = Math.round(src.height / k);
     const c = mk(w, h), x = c.getContext('2d');
     x.drawImage(src, 0, 0, w, h);
@@ -232,7 +237,7 @@
     }
     for (let i = 0; i < w * h; i++) { p[i*4] = p[i*4+1] = p[i*4+2] = 255; p[i*4+3] = a[i]; }
     x.putImageData(d, 0, 0);
-    featherCache.set(radius, c);
+    fc.set(radius, c);
     return c;
   }
 
@@ -255,8 +260,9 @@
     const br = val('bright') / 100, ct = val('contrast') / 100, amt = val('greenAmt') / 100;
     const [gr, gg, gb] = hexRgb($('greenCol').value);
     const m = val('matchAmt') / 100, cl = v => Math.max(0.4, Math.min(2.5, v));
-    const gain = (scene.skin && state.photoSkin && m > 0)
-      ? [0, 1, 2].map(i => 1 + (cl(scene.skin[i] / Math.max(1, state.photoSkin[i])) - 1) * m) : [1, 1, 1];
+    const skin = scene.slots && scene.slots[state.active] && scene.slots[state.active].skin;
+    const gain = (skin && state.photoSkin && m > 0)
+      ? [0, 1, 2].map(i => 1 + (cl(skin[i] / Math.max(1, state.photoSkin[i])) - 1) * m) : [1, 1, 1];
     for (let i = 0; i < p.length; i += 4) {
       let r = p[i]*br*gain[0], g = p[i+1]*br*gain[1], b = p[i+2]*br*gain[2];
       r = (r - 128)*ct + 128; g = (g - 128)*ct + 128; b = (b - 128)*ct + 128;
@@ -273,8 +279,7 @@
 
   // ---- Rendering ----
   let faceLayer = mk(PW, PH), overLayer = mk(PW, PH);
-  function drawPhoto(x, img) {
-    const f = state.face;
+  function drawPhoto(x, img, f = state.face) {
     x.save();
     x.translate(f.x, f.y); x.rotate(f.r * Math.PI/180); x.scale(f.s, f.s);
     x.drawImage(img, -img.width/2, -img.height/2);
@@ -284,51 +289,42 @@
     x.save(); x.translate(ox, 0);
     const BG = scene.bg;
     x.drawImage(BG, 0, 0, PW, PH);
-    // 1. face layer: green face + a little Grinch skin texture, clipped to the photo
-    if (state.processed) {
-      const f = faceLayer.getContext('2d');
-      f.clearRect(0, 0, PW, PH);
-      f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1;
-      drawPhoto(f, state.processed);
-      const w = val('wrinkles') / 100;
-      if (w > 0) {
-        f.globalCompositeOperation = 'overlay'; f.globalAlpha = w;
+    const ghostOn = $('ghost').checked || (state.dragging && state.dragTarget === 'face');
+    scene.slots.forEach((slot, i) => {
+      const P = personView(i);
+      if (!P || !P.processed) return;
+      const u = P.ui, f = faceLayer.getContext('2d');
+      f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1; f.clearRect(0, 0, PW, PH);
+      // 1. the face (green / colour-matched) + a little of the scene's skin texture
+      drawPhoto(f, P.processed, P.face);
+      if (u.wrinkles > 0) {
+        f.globalCompositeOperation = 'overlay'; f.globalAlpha = u.wrinkles / 100;
         f.drawImage(BG, 0, 0, PW, PH);
         f.globalCompositeOperation = 'destination-in'; f.globalAlpha = 1;
-        drawPhoto(f, state.processed);
+        drawPhoto(f, P.processed, P.face);
+      }
+      // 2. keep only the part inside this person's (feathered) face hole
+      const ghost = ghostOn && i === state.active;
+      if (!ghost) {
+        const hole = blurAlpha(slot.hole, u.feather), sc = u.maskScale / 100, sw = sc * u.maskW / 100;
+        f.globalCompositeOperation = 'destination-in'; f.globalAlpha = u.faceShow / 100;
+        f.save();
+        f.translate(slot.holeC.x + P.mask.dx, slot.holeC.y + P.mask.dy); f.scale(sw, sc); f.translate(-slot.holeC.x, -slot.holeC.y);
+        f.drawImage(hole, 0, 0, PW, PH);
+        f.restore();
       }
       f.globalCompositeOperation = 'source-over'; f.globalAlpha = 1;
       x.drawImage(faceLayer, 0, 0);
-    }
-    // 2. Grinch on top with the face hole cut out
-    const o = overLayer.getContext('2d');
-    o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
-    o.clearRect(0, 0, PW, PH);
-    o.drawImage(BG, 0, 0, PW, PH);
-    if (state.processed) {
-      const hole = blurAlpha(holeBase, val('feather'));
-      const s = val('maskScale') / 100, sw = s * val('maskW') / 100;
-      o.globalCompositeOperation = 'destination-out';
-      o.globalAlpha = val('faceShow') / 100;
-      o.save();
-      o.translate(HOLE_C.x + state.mask.dx, HOLE_C.y + state.mask.dy);
-      o.scale(sw, s);
-      o.translate(-HOLE_C.x, -HOLE_C.y);
-      o.drawImage(hole, 0, 0, PW, PH);
-      o.restore();
-      o.globalCompositeOperation = 'source-over'; o.globalAlpha = 1;
-    }
-    x.globalAlpha = ($('ghost').checked || (state.dragging && state.dragTarget === 'face')) ? 0.45 : 1;
-    x.drawImage(overLayer, 0, 0);
-    x.globalAlpha = 1;
-    // 3. glasses
-    if ($('glassesOn').checked) {
-      const g = A.glasses, gs = state.glasses.base * val('glassesScale') / 100;
-      x.save();
-      x.translate(state.glasses.x, state.glasses.y); x.rotate((state.glasses.rot + val('glassesRot')) * Math.PI/180); x.scale(gs, gs);
-      x.drawImage(g, -g.width/2, -g.height/2);
-      x.restore();
-    }
+      if (ghost) { x.globalAlpha = 0.45; x.drawImage(BG, 0, 0, PW, PH); x.globalAlpha = 1; }
+      // 3. glasses
+      if (u.glassesOn) {
+        const g = A.glasses, gs = P.glasses.base * u.glassesScale / 100;
+        x.save();
+        x.translate(P.glasses.x, P.glasses.y); x.rotate((P.glasses.rot + u.glassesRot) * Math.PI/180); x.scale(gs, gs);
+        x.drawImage(g, -g.width/2, -g.height/2);
+        x.restore();
+      }
+    });
     // 4. sign, plate, name (Grinch template) or a name banner (photo scenes)
     if (scene.kind === 'template') {
       const b = BOARD[version], pl = PLATE[version];
@@ -402,6 +398,70 @@
     }).catch(() => status.textContent = 'Could not open that picture. Try a JPG or PNG.');
   }
   let baseScale = 1;
+
+  // ---- People: one per face in the scene (group photos have several) ----
+  const UI_IDS = ['faceScale','faceRot','greenAmt','greenCol','bright','contrast','wrinkles','matchAmt',
+                  'maskScale','maskW','feather','faceShow','glassesOn','glassesScale','glassesRot'];
+  let people = [null];
+  state.active = 0;
+  function liveUI() {
+    const u = {};
+    UI_IDS.forEach(id => { const el = $(id); u[id] = el.type === 'checkbox' ? el.checked : el.type === 'color' ? el.value : parseFloat(el.value); });
+    return u;
+  }
+  function applyUI(u) {
+    UI_IDS.forEach(id => { const el = $(id); if (!(id in u)) return; if (el.type === 'checkbox') el.checked = u[id]; else el.value = u[id]; });
+    syncOutputs();
+  }
+  function defaultUI(slot) {
+    const t = scene.kind === 'template';
+    return { faceScale: 100, faceRot: 0, greenAmt: t ? 100 : (scene.green || 0), greenCol: $('greenCol').value,
+      bright: 100, contrast: 110, wrinkles: t ? 25 : 0, matchAmt: t ? 0 : 85, maskScale: 100, maskW: 100,
+      feather: t ? 0 : slot.feather, faceShow: 100, glassesOn: false, glassesScale: 100, glassesRot: 0 };
+  }
+  function personView(i) {
+    if (i === state.active) return { processed: state.processed, face: state.face, mask: state.mask, glasses: state.glasses, ui: liveUI() };
+    return people[i];
+  }
+  function saveActive() {
+    people[state.active] = state.photo ? { photo: state.photo, processed: state.processed, face: { ...state.face },
+      eyes: state.eyes, photoSkin: state.photoSkin, mask: { ...state.mask }, glasses: { ...state.glasses }, baseScale, ui: liveUI() } : null;
+  }
+  function loadPerson(j) {
+    state.active = j;
+    const sl = scene.slots[j]; HOLE_C = sl.holeC; TARGET = sl.target; holeBase = sl.hole;
+    const P = people[j];
+    if (P) {
+      Object.assign(state, { photo: P.photo, processed: P.processed, face: { ...P.face }, eyes: P.eyes, photoSkin: P.photoSkin,
+        mask: { ...P.mask }, glasses: { ...P.glasses } });
+      baseScale = P.baseScale; applyUI(P.ui);
+    } else {
+      Object.assign(state, { photo: null, processed: null, eyes: null, photoSkin: null,
+        face: { x: HOLE_C.x, y: HOLE_C.y, s: 1, r: 0 }, mask: { dx: 0, dy: 0 } });
+      baseScale = 1; applyUI(defaultUI(sl)); snapGlasses();
+    }
+    updatePeople(); render();
+  }
+  function switchPerson(j) {
+    if (j === state.active) return;
+    saveActive(); loadPerson(j);
+    status.textContent = people[j] ? `Person ${j + 1} selected. Drag or use the sliders to adjust them.`
+                                   : `Person ${j + 1}: take a selfie or choose their photo.`;
+  }
+  function updatePeople() {
+    const n = scene.slots ? scene.slots.length : 1, box = $('people');
+    $('peopleBox').hidden = n < 2;
+    box.innerHTML = '';
+    if (n < 2) return;
+    for (let i = 0; i < n; i++) {
+      const has = i === state.active ? !!state.photo : !!people[i];
+      const b = document.createElement('button');
+      b.textContent = `Person ${i + 1}${has ? ' ✓' : ''}`; b.dataset.v = i;
+      b.classList.toggle('on', i === state.active);
+      b.onclick = () => switchPerson(i);
+      box.appendChild(b);
+    }
+  }
 
   // ---- Face finder (MediaPipe, runs on this device) ----
   let finderP = null;
@@ -478,8 +538,12 @@
       if (!e) { status.textContent = 'Could not find a face. Try a clearer, front-on photo, or line it up by dragging.'; return; }
       state.eyes = e;
       state.photoSkin = meanIn(state.photo, (e.eA.x + e.eB.x) / 2, (e.eA.y + e.eB.y + 2 * e.m.y) / 4, dist(e.eA, e.eB) * 0.55);
-      processPhoto(); alignTo(e); snapGlasses(); render();
-      status.textContent = 'Lined up! Fine-tune by dragging, or tweak the sliders. Then download.';
+      processPhoto(); alignTo(e); snapGlasses(); updatePeople(); render();
+      const n = scene.slots.length;
+      const next = [...Array(n).keys()].find(i => i !== state.active && !people[i]);
+      status.textContent = n > 1 && next !== undefined
+        ? `Person ${state.active + 1} lined up! Now tap Person ${next + 1} and add their photo.`
+        : 'Lined up! Fine-tune by dragging, or tweak the sliders. Then download.';
     } catch (err) {
       console.warn(err);
       status.textContent = 'Auto line-up is not available here. Drag your face so your eyes, nose and mouth sit in the Grinch\'s face.';
@@ -519,7 +583,8 @@
     render();
   }
   ['version','dragTarget'].forEach(id => $(id).addEventListener('click', e => { if (e.target.dataset.v) setSeg(id, e.target.dataset.v); }));
-  $('resetMask').onclick = () => { ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100); $('feather').value = 0; state.mask = { dx: 0, dy: 0 }; syncOutputs(); render(); };
+  $('resetMask').onclick = () => { ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100);
+    $('feather').value = scene.kind === 'template' ? 0 : scene.slots[state.active].feather; state.mask = { dx: 0, dy: 0 }; syncOutputs(); render(); };
   const newNumber = () => $('name2').value = String(Math.floor(10000000 + Math.random()*89999999));
   $('newNum').onclick = () => { newNumber(); render(); };
   $('resetAll').onclick = () => location.reload();
@@ -550,6 +615,12 @@
     syncOutputs(); render();
   }
   out.addEventListener('pointerdown', ev => {
+    if (scene.slots && scene.slots.length > 1 && pointers.size === 0) {
+      const p = toCanvas(ev); let j = -1, bd = Infinity;
+      scene.slots.forEach((sl, i) => { const d = dist(p, sl.holeC); if (d < bd) { bd = d; j = i; } });
+      const sl = scene.slots[j];
+      if (j >= 0 && bd < dist(sl.target.eA, sl.target.eB) * 2.2) switchPerson(j);
+    }
     out.setPointerCapture(ev.pointerId);
     pointers.set(ev.pointerId, toCanvas(ev));
     if (pointers.size === 1) { last = toCanvas(ev); state.dragging = true; out.classList.add('dragging'); render(); }
@@ -602,12 +673,13 @@
     { name: '🧝 Elf workshop', src: 'scenes/elf.webp', green: 0 },
     { name: '💡 Plug in the lights', src: 'scenes/lights.webp', green: 0 },
     { name: '🛷 Sleigh ride', src: 'scenes/sleigh.webp', green: 0 },
+    { name: '📸 Retro catalogue (group)', src: 'scenes/catalogue.webp', green: 0 },
   ];
   let scene = { kind: 'template', name: 'Grinch Mugshot', bg: null };
   let grinchScene = null;
   const sceneCache = new Map();
   function setGeometry(sc) {
-    PW = sc.W; PH = sc.H; HOLE_C = sc.holeC; TARGET = sc.target; holeBase = sc.hole;
+    PW = sc.W; PH = sc.H;
     featherCache.clear();
     faceLayer = mk(PW, PH); overLayer = mk(PW, PH);
     out.height = PH;
@@ -630,24 +702,30 @@
         const sx = vx * W, sy = vy * H, sw = vw * W, sh = vh * H, z = Math.min(2.5, 1024 / Math.max(sw, sh));
         const c = mk(Math.round(sw * z), Math.round(sh * z)); c.getContext('2d').drawImage(bg, sx, sy, sw, sh, 0, 0, c.width, c.height);
         (fl.detect(c).faceLandmarks || []).forEach(F => found.push(F.map(q => ({ x: (sx + q.x * sw) / W, y: (sy + q.y * sh) / H }))));
-        if (found.length && vw === 1) break;          // whole-picture hit is good enough
       }
     } finally { await fl.setOptions({ numFaces: 1 }); }
-    // several faces (e.g. Santa): take the biggest one that looks straight at the camera
-    let L = null, best = -1;
-    found.forEach(F => {
+    // Keep every big, front-facing face (a sideways Santa is skipped); the same face seen in
+    // several sections is counted once.
+    const faces = found.map(F => {
       const Q = i => ({ x: F[i].x * W, y: F[i].y * H });
       const a = avg(Q(33), Q(133)), b = avg(Q(362), Q(263)), n = Q(1), d = dist(a, b);
       const frontal = Math.max(0, 1 - Math.abs(dist(n, a) - dist(n, b)) / d);
-      const score = d * frontal * frontal;
-      if (score > best) { best = score; L = F; }
-    });
-    if (!L) throw new Error('noface');
+      return { F, mid: avg(a, b), d, frontal, score: d * frontal * frontal };
+    }).sort((p, q) => q.score - p.score);
+    const kept = [];
+    faces.forEach(f => { if (!kept.some(k => dist(k.mid, f.mid) < Math.max(k.d, f.d) * 0.8)) kept.push(f); });
+    const maxD = kept.length ? Math.max(...kept.filter(f => f.frontal > 0.55).map(f => f.d), 0) : 0;
+    const good = kept.filter(f => f.frontal > 0.55 && f.d >= maxD * 0.45).sort((p, q) => p.mid.x - q.mid.x);
+    if (!good.length) throw new Error('noface');
+    const slots = good.map(g => faceSlot(g.F, W, H, bg));
+    return { kind: 'photo', name, bg, W, H, slots, green: green ?? 0 };
+  }
+  // One face hole: the face outline, pulled in at the sides and down from the hairline
+  function faceSlot(L, W, H, bg) {
     const P = i => ({ x: L[i].x * W, y: L[i].y * H });
     const target = { eA: avg(P(33), P(133)), eB: avg(P(362), P(263)), m: avg(P(13), P(14)) };
-    // Face hole: the face outline, pulled in at the sides and down from the hairline
     const OVAL = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
-    const pts = OVAL.map(P), c0 = avg(...pts), eyeY = (target.eA.y + target.eB.y) / 2;
+    const pts = OVAL.map(P), c0 = avg(...pts);
     const brow = Math.min(P(105).y, P(334).y);
     const poly = pts.map(p => {
       let x = c0.x + (p.x - c0.x) * 0.9, y = p.y;
@@ -659,23 +737,25 @@
     hx.fillStyle = '#fff'; hx.beginPath(); poly.forEach((p, i) => i ? hx.lineTo(p.x, p.y) : hx.moveTo(p.x, p.y)); hx.closePath(); hx.fill();
     const faceW = Math.max(...poly.map(p => p.x)) - Math.min(...poly.map(p => p.x));
     const skin = meanIn(bg, (target.eA.x + target.eB.x) / 2, (target.eA.y + target.eB.y + 2 * target.m.y) / 4, dist(target.eA, target.eB) * 0.55);
-    return { kind: 'photo', name, bg, W, H, hole, target, skin, holeC: avg(...poly), green: green ?? 0,
-      feather: Math.max(4, Math.min(40, Math.round(faceW * 0.07))) };
+    return { hole, target, skin, holeC: avg(...poly), feather: Math.max(3, Math.min(40, Math.round(faceW * 0.07))) };
   }
   async function chooseScene(sc) {
+    // the current person's photo comes along to the new scene (as Person 1)
+    const carry = state.photo ? { photo: state.photo, eyes: state.eyes, photoSkin: state.photoSkin, glassesOn: $('glassesOn').checked } : null;
     scene = sc; setGeometry(sc);
     document.querySelectorAll('[data-template-only]').forEach(el => el.style.display = sc.kind === 'template' ? '' : 'none');
-    $('greenAmt').value = sc.kind === 'template' ? 100 : sc.green;
-    $('matchAmt').value = sc.kind === 'template' ? 0 : 85;
-    $('wrinkles').value = sc.kind === 'template' ? 25 : 0;
-    $('feather').value = sc.kind === 'template' ? 0 : sc.feather;
-    ['maskScale','maskW','faceShow'].forEach(i => $(i).value = 100); state.mask = { dx: 0, dy: 0 };
     if (sc.kind !== 'template' && state.version === 'both') setSeg('version', 'naughty');
-    processPhoto(); syncOutputs();
-    if (state.photo && state.eyes) alignTo(state.eyes);
-    snapGlasses();
+    people = sc.slots.map(() => null);
+    loadPerson(0);
+    if (carry) {
+      Object.assign(state, { photo: carry.photo, eyes: carry.eyes, photoSkin: carry.photoSkin });
+      processPhoto();
+      if (state.eyes) alignTo(state.eyes);
+      else { baseScale = dist(TARGET.eA, TARGET.eB) * 4 / state.photo.width; state.face = { x: HOLE_C.x, y: HOLE_C.y, s: baseScale, r: 0 }; }
+      snapGlasses(); $('glassesOn').checked = carry.glassesOn; syncOutputs();
+    }
     document.querySelectorAll('#scenes button').forEach(b => b.classList.toggle('on', b.dataset.name === sc.name));
-    render();
+    updatePeople(); render();
   }
   function sceneButtons() {
     const box = $('scenes'); box.innerHTML = '';
@@ -689,7 +769,8 @@
         status.textContent = 'Setting up the scene…';
         try {
           if (!sceneCache.has(s.src)) sceneCache.set(s.src, await photoScene(await load(s.src), s.name, s.green));
-          await chooseScene(sceneCache.get(s.src)); status.textContent = 'Scene ready. Add your photo, or fine-tune.';
+          const sc = sceneCache.get(s.src); await chooseScene(sc);
+          status.textContent = sc.slots.length > 1 ? `Group photo: ${sc.slots.length} people. Add a photo for each person (Person 1 first).` : 'Scene ready. Add your photo, or fine-tune.';
         } catch (e) { status.textContent = 'Could not set up that scene.'; }
       };
       box.appendChild(b);
@@ -705,7 +786,8 @@
       const url = URL.createObjectURL(f), img = await load(url);
       const sc = await photoScene(img, '📷 My scene', 0); sc.custom = true; URL.revokeObjectURL(url);
       await chooseScene(sc); sceneButtons();
-      status.textContent = state.photo ? 'Scene ready! Fine-tune if needed, then download.' : 'Scene ready! Now add your face photo in step 1.';
+      status.textContent = sc.slots.length > 1 ? `Found ${sc.slots.length} faces! Add a photo for each person.`
+        : state.photo ? 'Scene ready! Fine-tune if needed, then download.' : 'Scene ready! Now add your face photo in step 1.';
     } catch (e) {
       status.textContent = e.message === 'noface' ? 'No face found in that scene photo. Pick one with a clear, front-facing face.' : 'Could not set up that scene photo.';
     }
@@ -717,10 +799,11 @@
     .map(f => load('assets/' + f).then(i => A[f.replace(/\.(png|jpg|webp)$/, '')] = i)))
     .then(() => document.fonts ? document.fonts.load('72px Anton').catch(() => {}) : null)
     .then(() => { buildHole(A.hole);
-      grinchScene = { kind: 'template', name: '🟢 Grinch Mugshot', bg: A.grinch, W: 1102, H: 1700, hole: holeBase, target: TARGET, holeC: HOLE_C };
-      scene = grinchScene; sceneButtons(); snapGlasses(); render(); status.textContent = 'Take a selfie or choose a photo to start.'; getFinder().catch(() => {}); })
+      grinchScene = { kind: 'template', name: '🟢 Grinch Mugshot', bg: A.grinch, W: 1102, H: 1700,
+        slots: [{ hole: holeBase, target: TARGET, holeC: HOLE_C, feather: 0, skin: null }] };
+      scene = grinchScene; people = [null]; state.active = 0; sceneButtons(); snapGlasses(); render(); status.textContent = 'Take a selfie or choose a photo to start.'; getFinder().catch(() => {}); })
     .catch(() => status.textContent = 'Could not load the template images.');
-  window.__grinch = { state, render, useFile, autoLineUp, photoScene, chooseScene, sceneButtons, get scene() { return scene; } }; // for testing
+  window.__grinch = { state, render, useFile, autoLineUp, photoScene, chooseScene, sceneButtons, switchPerson, get people() { return people; }, get scene() { return scene; } }; // for testing
 })();
 </script>
 </body>
