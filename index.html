@@ -111,11 +111,11 @@
     <details open>
       <summary><span class="n">3</span> Colour</summary>
       <label class="row">Match scene <input type="range" id="matchAmt" min="0" max="100" value="0"><output></output></label>
-      <label class="row">Green amount <input type="range" id="greenAmt" min="0" max="100" value="100"><output></output></label>
-      <label class="row">Green colour <span><input type="color" id="greenCol" value="#a5903e"></span><output></output></label>
+      <label class="row">Character colour <input type="range" id="greenAmt" min="0" max="100" value="100"><output></output></label>
+      <label class="row">Colour pick <span><input type="color" id="greenCol" value="#a5903e"></span><output></output></label>
       <label class="row">Brightness <input type="range" id="bright" min="50" max="150" value="100"><output></output></label>
       <label class="row">Contrast <input type="range" id="contrast" min="50" max="170" value="110"><output></output></label>
-      <label class="row">Grinch wrinkles <input type="range" id="wrinkles" min="0" max="100" value="25"><output></output></label>
+      <label class="row">Character texture <input type="range" id="wrinkles" min="0" max="100" value="25"><output></output></label>
     </details>
 
     <details open>
@@ -415,8 +415,10 @@
   }
   function defaultUI(slot) {
     const t = scene.kind === 'template';
-    return { faceScale: 100, faceRot: 0, greenAmt: t ? 100 : (scene.green || 0), greenCol: $('greenCol').value,
-      bright: 100, contrast: 110, wrinkles: t ? 25 : 0, matchAmt: t ? 0 : 85, maskScale: 100, maskW: 100,
+    // character scenes (seal, fox…) tint the face like the Grinch: tint colour + amount, and let the
+    // character's own skin/fur texture show through (wrinkles)
+    return { faceScale: 100, faceRot: 0, greenAmt: t ? 100 : (scene.green || 0), greenCol: scene.tint || $('greenCol').defaultValue,
+      bright: 100, contrast: 110, wrinkles: t ? 25 : (scene.wrinkles || 0), matchAmt: t ? 0 : (scene.match ?? 85), maskScale: 100, maskW: 100,
       feather: t ? 0 : slot.feather, faceShow: 100, glassesOn: false, glassesScale: 100, glassesRot: 0 };
   }
   function personView(i) {
@@ -673,6 +675,11 @@
     { name: '🧝 Elf workshop', src: 'scenes/elf.webp', green: 0 },
     { name: '💡 Plug in the lights', src: 'scenes/lights.webp', green: 0 },
     { name: '🛷 Sleigh ride', src: 'scenes/sleigh.webp', green: 0 },
+    // tint/green: character colour blended into the face (like the Grinch); wrinkles: character texture on the face
+    { name: '🦭 Fat seal', src: 'scenes/seal.webp', green: 45, tint: '#9b9a93', wrinkles: 30, match: 60 },
+    { name: '🦊 Arctic fox', src: 'scenes/fox.webp', green: 30, tint: '#f3eee6', wrinkles: 15, match: 75 },
+    { name: '🪖 Nutcracker', src: 'scenes/nutcracker.webp', green: 0, wrinkles: 10 },
+    { name: '🛷 Speed sledding', src: 'scenes/sled.webp', green: 0 },
     // keep: where the real person's face is (fractions of width/height), so puppet faces are ignored
     { name: '☃️ Stop-motion snow buddies', src: 'scenes/stopmotion.webp', green: 0, keep: [[0.385, 0.24]] },
     { name: '📸 Retro catalogue (group)', src: 'scenes/catalogue.webp', green: 0 },
@@ -780,7 +787,8 @@
         if (s.key === 'custom') return chooseScene(scene);
         status.textContent = 'Setting up the scene…';
         try {
-          if (!sceneCache.has(s.src)) sceneCache.set(s.src, await photoScene(await load(s.src), s.name, s.green, s.keep));
+          if (!sceneCache.has(s.src)) sceneCache.set(s.src, Object.assign(await photoScene(await load(s.src), s.name, s.green, s.keep),
+            { tint: s.tint, wrinkles: s.wrinkles, match: s.match }));
           const sc = sceneCache.get(s.src); await chooseScene(sc);
           status.textContent = sc.slots.length > 1 ? `Group photo: ${sc.slots.length} people. Add a photo for each person (Person 1 first).` : 'Scene ready. Add your photo, or fine-tune.';
         } catch (e) { status.textContent = 'Could not set up that scene.'; }
